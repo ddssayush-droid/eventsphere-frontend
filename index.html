@@ -1057,39 +1057,60 @@
 
         // ================= RAZORPAY & BACKEND TICKET VERIFICATION =================
         async function payWithRazorpay() {
+            if (typeof Razorpay === "undefined") {
+                alert("Razorpay SDK load nahi hua. Kripya internet check karke page refresh karein.");
+                return;
+            }
+
             let finalTotal = (chkState.basePrice * chkState.qty) + chkState.addonTotal + chkState.platformFee - chkState.discount;
-            
+            if (finalTotal <= 0) {
+                alert("Invalid payment amount.");
+                return;
+            }
+
+            let orderData = null;
             try {
                 const orderRes = await fetch(`${BACKEND_URL}/create-order`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ amount: finalTotal })
                 });
-                const orderData = await orderRes.json();
-
-                var options = {
-                    "key": RAZORPAY_KEY,
-                    "amount": orderData.order ? orderData.order.amount : finalTotal * 100, 
-                    "currency": "INR",
-                    "name": "EventSphere Tickets",
-                    "description": `Pass for ${chkState.eventName} (${chkState.category})`,
-                    "order_id": orderData.order ? orderData.order.id : undefined,
-                    "handler": async function (response){
-                        await verifyPaymentOnBackend(response.razorpay_payment_id, finalTotal);
-                    },
-                    "prefill": {
-                        "name": userName || "EventSphere User",
-                        "contact": userPhone
-                    },
-                    "theme": {
-                        "color": "#D4AF37"
-                    }
-                };
-                var rzp1 = new Razorpay(options);
-                rzp1.open();
+                if (orderRes.ok) {
+                    orderData = await orderRes.json();
+                }
             } catch (err) {
-                alert('Payment initialization failed.');
+                console.warn("Backend order creation skipped, falling back to direct Razorpay checkout.");
             }
+
+            const cleanPhone = (userPhone || "").replace(/\D/g, "").slice(-10);
+            var options = {
+                "key": RAZORPAY_KEY,
+                "amount": (orderData && orderData.order && orderData.order.amount) ? orderData.order.amount : finalTotal * 100, 
+                "currency": "INR",
+                "name": "EventSphere Tickets",
+                "description": `Pass for ${chkState.eventName} (${chkState.category})`,
+                "image": "https://www.eventsphereind.in/logo.jpg",
+                "handler": async function (response){
+                    await verifyPaymentOnBackend(response.razorpay_payment_id, finalTotal);
+                },
+                "prefill": {
+                    "name": userName || "EventSphere User",
+                    "contact": cleanPhone ? `+91${cleanPhone}` : ""
+                },
+                "theme": {
+                    "color": "#D4AF37"
+                }
+            };
+
+            if (orderData && orderData.order && orderData.order.id) {
+                options.order_id = orderData.order.id;
+            }
+
+            var rzp1 = new Razorpay(options);
+            rzp1.on('payment.failed', function (response) {
+                alert("Payment Failed: " + (response.error && response.error.description ? response.error.description : "Please try again."));
+            });
+            rzp1.open();
         }
 
         async function verifyPaymentOnBackend(paymentId, finalTotal) {
